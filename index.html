@@ -1067,12 +1067,22 @@
     const festivoCerrado = (barberoId, fecha) => !!motivoCierre(barberoId, fecha) && !diaAbierto(barberoId, fecha);
     const textoCierre = (barberoId, fecha) => motivoCierre(barberoId, fecha) === 'descanso' ? 'Descanso' : 'Festivo';
 
+    // Turnos programados para esa fecha: el horario especial de ese día (si lo hay,
+    // p. ej. 23 de diciembre) o el horario normal de ese día de la semana.
+    function horasProgramadas(barberoId, fecha) {
+      const b = BARBEROS[barberoId];
+      if (!b || !fecha) return [];
+      const esp = b.horarioEspecial && b.horarioEspecial[fecha];
+      if (Array.isArray(esp)) return esp.slice().sort();
+      const dia = new Date(fecha + 'T12:00:00').getDay();
+      return (horarioDe(barberoId)[dia] || []).slice().sort();
+    }
+
     // Turnos de ese barbero en esa fecha. [] si no trabaja.
     function horasDelDia(barberoId, fecha) {
       if (!barberoId || !fecha || !BARBEROS[barberoId]) return [];
       if (festivoCerrado(barberoId, fecha)) return [];
-      const dia = new Date(fecha + 'T12:00:00').getDay();
-      return (horarioDe(barberoId)[dia] || []).slice().sort();
+      return horasProgramadas(barberoId, fecha);
     }
 
     // AGENDA DE 30 DÍAS QUE CORRE SOLA: cada día se abre un día más al final.
@@ -1291,11 +1301,12 @@
         },
 
         async cargarBarberos() {
-          const { data, error } = await sb.from('barberos').select('id,nombre,whatsapp,activo,abre_festivos,dias_descanso,horario').order('orden');
+          const { data, error } = await sb.from('barberos').select('*').order('orden');
           if (error) throw error;
           const out = {};
           data.forEach(b => {
-            out[b.id] = { nombre: b.nombre, whatsapp: b.whatsapp, activo: b.activo, abreFestivos: b.abre_festivos, diasDescanso: Array.isArray(b.dias_descanso) ? b.dias_descanso.map(Number) : [], horario: b.horario || {} };
+            out[b.id] = { nombre: b.nombre, whatsapp: b.whatsapp, activo: b.activo, abreFestivos: b.abre_festivos, diasDescanso: Array.isArray(b.dias_descanso) ? b.dias_descanso.map(Number) : [], horario: b.horario || {},
+              horarioEspecial: (b.horario_especial && typeof b.horario_especial === 'object') ? b.horario_especial : {} };
           });
           return out;
         },
@@ -1907,6 +1918,23 @@
           }
         });
         bloque.appendChild(tabla);
+        // Fechas con horario especial (de hoy en adelante)
+        const especiales = Object.keys(BARBEROS[id].horarioEspecial || {}).filter(f => f >= fechaLocal()).sort();
+        if (especiales.length) {
+          const tEsp = el('div', 'tablero');
+          tEsp.style.marginTop = '1rem';
+          tEsp.appendChild(el('div', 'fila-nota', 'Horario especial'));
+          especiales.forEach(f => {
+            const horas = (BARBEROS[id].horarioEspecial[f] || []).slice().sort();
+            const nom = formatoFechaLarga(f);
+            if (!horas.length) { tEsp.appendChild(filaTablero(nom, 'Cerrado', 'cerrado')); return; }
+            const r = resumenHorario(horas);
+            tEsp.appendChild(filaTablero(nom, `${formatoHora(r.abre)} – ${formatoHora(r.cierra)}`));
+            const alm = ALMUERZOS[new Date(f + 'T12:00:00').getDay()];
+            if (alm) tEsp.appendChild(el('div', 'fila-nota', `Almuerzo de ${formatoHora(alm[0])} a ${formatoHora(alm[1])}`));
+          });
+          bloque.appendChild(tEsp);
+        }
         hor.appendChild(bloque);
       });
       if (!activos.length) hor.appendChild(el('p', 'hint', 'Horario no disponible.'));
@@ -2620,7 +2648,7 @@
     function tarjetaFestivo(fecha) {
       const yo = estado.miBarberoId;
       const dia = new Date(fecha + 'T12:00:00').getDay();
-      const horas = (horarioDe(yo)[dia] || []).slice().sort();
+      const horas = horasProgramadas(yo, fecha);
       if (!horas.length) return null;
       const abierto = diaAbierto(yo, fecha);
       const esDescanso = motivoCierre(yo, fecha) === 'descanso';
@@ -2764,7 +2792,7 @@
         }));
       if (festivoCerrado(yo, fecha)) return [];   // martes de descanso o festivo sin habilitar
       const dia = new Date(fecha + 'T12:00:00').getDay();
-      const horas = (horarioDe(yo)[dia] || []).slice().sort();
+      const horas = horasProgramadas(yo, fecha);
       return horas.map(h => ({ hora: h, ...(mapa[h] || { tipo: 'libre' }) }));
     }
 
